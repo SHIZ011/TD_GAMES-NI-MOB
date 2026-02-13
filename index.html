@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple Tower Defense Game</title>
+   
+   <style>
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            background-color: #6d6c6c;
+            font-family: Arial, sans-serif;
+        }
+        #homeScreen {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #333;
+            color: white;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+        }
+        #homeScreen h1 {
+            font-size: 3em;
+            margin-bottom: 20px;
+        }
+        #homeScreen button {
+            padding: 15px 30px;
+            font-size: 1.2em;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+        #homeScreen button:hover {
+            background-color: #45a049;
+        }
+        canvas {
+            border: 2px solid #e14343;
+            background-color: #09d227;
+            display: none;
+        }
+        #ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: rgba(173, 203, 242, 0.9);
+            padding: 10px;
+            border-radius: 5px;
+            display: none;
+        }
+        button {
+            margin: 5px;
+            padding: 5px 10px;
+        }
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+    </style>
+</head>
+<body>
+    <div id="homeScreen">
+        <h1>Tower Defense Game</h1>
+        <button id="startGameBtn">Start Game</button>
+    </div>
+    <div id="ui">
+        <p>Health: <span id="health">20</span></p>
+        <p>Money: <span id="money">100</span></p>
+        <p>Wave: <span id="wave">0/20</span></p>
+        <button id="startWave">Start Wave</button>
+        <button id="placeBasicTower">Place Basic Tower ($50)</button>
+        <button id="placeFastTower">Place Fast Tower ($75)</button>
+        <button id="placeSniperTower" disabled>Place Sniper Tower ($150)</button>
+        <button id="placeCannonTower" disabled>Place Cannon Tower ($250)</button>
+    </div>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const healthEl = document.getElementById('health');
+        const moneyEl = document.getElementById('money');
+        const waveEl = document.getElementById('wave');
+        const startWaveBtn = document.getElementById('startWave');
+        const placeBasicTowerBtn = document.getElementById('placeBasicTower');
+        const placeFastTowerBtn = document.getElementById('placeFastTower');
+        const placeSniperTowerBtn = document.getElementById('placeSniperTower');
+        const placeCannonTowerBtn = document.getElementById('placeCannonTower');
+        const startGameBtn = document.getElementById('startGameBtn');
+
+        let health = 20;
+        let money = 100;
+        let wave = 1;
+        let currentWave = 0;
+        const maxWave = 20;
+        let enemies = [];
+        let towers = [];
+        let bullets = [];
+        let gameRunning = false;
+        let mouseX = 0;
+        let mouseY = 0;
+
+        // Tower placement limits
+        let basicTowerCount = 0;
+        let fastTowerCount = 0;
+        let sniperTowerCount = 0;
+        let cannonTowerCount = 0;
+        const basicTowerLimit = 2;
+        const fastTowerLimit = 3;
+        const sniperTowerLimit = 4;
+        const cannonTowerLimit = 4;
+
+        // Path for enemies (adjusted to fit within 800x600 canvas, looping back if needed, but simplified to a winding path that stays on screen)
+        const path = [
+            { x: 0, y: 300 },
+            { x: 100, y: 300 },
+            { x: 100, y: 200 },
+            { x: 200, y: 200 },
+            { x: 200, y: 300 },
+            { x: 300, y: 300 },
+            { x: 300, y: 400 },
+            { x: 400, y: 400 },
+            { x: 400, y: 300 },
+            { x: 500, y: 300 },
+            { x: 500, y: 200 },
+            { x: 600, y: 200 },
+            { x: 600, y: 300 },
+            { x: 700, y: 300 },
+            { x: 700, y: 400 },
+            { x: 800, y: 400 }  // End at canvas edge
+        ];
+        const pathWidth = 35;
+
+        // Enemy class
+        class Enemy {
+            constructor(type) {
+                this.type = type;
+                this.x = path[0].x;
+                this.y = path[0].y;
+                this.waypointIndex = 1;
+                if (type === 'basic') {
+                    this.maxHealth = 3;
+                    this.health = 3;
+                    this.speed = 1;
+                    this.size = 20;
+                    this.color = 'red';
+                    this.reward = 10;
+                } else if (type === 'tough') {
+                    this.maxHealth = 5;
+                    this.health = 5;
+                    this.speed = 0.8;
+                    this.size = 25;
+                    this.color = 'orange';
+                    this.reward = 15;
+                } else if (type === 'fast') {
+                    this.maxHealth = 2;
+                    this.health = 2;
+                    this.speed = 2;
+                    this.size = 15;
+                    this.color = 'pink';
+                    this.reward = 12;
+                } else if (type === 'tank') {
+                    this.maxHealth = 10;
+                    this.health = 10;
+                    this.speed = 0.5;
+                    this.size = 35;
+                    this.color = 'brown';
+                    this.reward = 25;
+                } else if (type === 'boss') {
+                    this.maxHealth = 20;
+                    this.health = 20;
+                    this.speed = 1;
+                    this.size = 50;
+                    this.color = 'black';
+                    this.reward = 50;
+                } else if (type === 'finalboss') {
+                    this.maxHealth = 50;
+                    this.health = 50;
+                    this.speed = 0.7;
+                    this.size = 60;
+                    this.color = 'darkred';
+                    this.reward = 100;
+                }
+            }
+            update() {
+                const target = path[this.waypointIndex];
+                const dx = target.x - this.x;
+                const dy = target.y - this.y;
+                const dist = Math.sqrt(dx**2 + dy**2);
+                if (dist < this.speed) {
+                    this.x = target.x;
+                    this.y = target.y;
+                    this.waypointIndex++;
+                    if (this.waypointIndex >= path.length) {
+                        health--; // Reached end
+                        return true;
+                    }
+                } else {
+                    this.x += (dx / dist) * this.speed;
+                    this.y += (dy / dist) * this.speed;
+                }
+                return false;
+            }
+            draw() {
+                // Draw enemy
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x - this.size/2, this.y - this.size/2, this.size, this.size);
+                // Draw health bar
+                const barWidth = this.size;
+                const barHeight = 5;
+                const barX = this.x - barWidth / 2;
+                const barY = this.y - this.size / 2 - 10;
+                // Background
+                ctx.fillStyle = 'red';
+                ctx.fillRect(barX, barY, barWidth, barHeight);
+                // Health
+                ctx.fillStyle = 'green';
+                ctx.fillRect(barX, barY, (this.health / this.maxHealth) * barWidth, barHeight);
+            }
+        }
+
+        // Tower class
+        class Tower {
+            constructor(x, y, type) {
+                this.x = x;
+                this.y = y;
+                this.type = type; // 'basic', 'fast', 'sniper', or 'cannon'
+                if (type === 'basic') {
+                    this.range = 100;
+                    this.damage = 1;
+                    this.fireRate = 30;
+                    this.color = 'blue';
+                    this.size = 30;
+                } else if (type === 'fast') {
+                    this.range = 100;
+                    this.damage = 1;
+                    this.fireRate = 15;
+                    this.color = 'green';
+                    this.size = 30;
+                } else if (type === 'sniper') {
+                    this.range = 150;
+                    this.damage = 3;
+                    this.fireRate = 45;
+                    this.color = 'purple';
+                    this.size = 35; // A little bigger than fast tower (30)
+                } else if (type === 'cannon') {
+                    this.range = 200;
+                    this.damage = 5;
+                    this.fireRate = 30;
+                    this.color = 'gray';
+                    this.size = 50; // Much bigger than sniper tower (35)
+                }
+                this.lastFired = 0;
+            }
+            update() {
+                this.lastFired++;
+                if (this.lastFired >= this.fireRate) {
+                    let target = null;
+                    let minDist = Infinity;
+                    enemies.forEach(enemy => {
+                        const dist = Math.sqrt((enemy.x - this.x)**2 + (enemy.y - this.y)**2);
+                        if (dist < this.range && dist < minDist) {
+                            minDist = dist;
+                            target = enemy;
+                        }
+                    });
+                    if (target) {
+                        bullets.push(new Bullet(this.x, this.y, target, this.damage));
+                        this.lastFired = 0;
+                    }
+                }
+            }
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x - this.size/2, this.y - this.size/2, this.size, this.size);
+                // Only draw range if mouse is over the tower
+                const distToMouse = Math.sqrt((mouseX - this.x)**2 + (mouseY - this.y)**2);
+                if (distToMouse < this.size / 2) {
+                    ctx.strokeStyle = 'black';
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, this.range, 0, 2 * Math.PI);
+                    ctx.stroke();
+                }
+            }
+        }
+
+        // Bullet class
+        class Bullet {
+            constructor(x, y, target, damage) {
+                this.x = x;
+                this.y = y;
+                this.target = target;
+                this.speed = 5;
+                this.damage = damage;
+                this.size = 5;
+            }
+            update() {
+                const dx = this.target.x - this.x;
+                const dy = this.target.y - this.y;
+                const dist = Math.sqrt(dx**2 + dy**2);
+                if (dist < this.speed) {
+                    if (this.target.health > 0) {
+                        this.target.health -= this.damage;
+                        if (this.target.health <= 0) {
+                            money += this.target.reward;
+                            enemies.splice(enemies.indexOf(this.target), 1);
+                        }
+                    }
+                    return true; // Remove bullet
+                }
+                this.x += (dx / dist) * this.speed;
+                this.y += (dy / dist) * this.speed;
+                return false;
+            }
+            draw() {
+                ctx.fillStyle = 'yellow';
+                ctx.fillRect(this.x - this.size/2, this.y - this.size/2, this.size, this.size);
+            }
+        }
+
+        // Function to calculate distance from point to line segment
+        function distanceToSegment(px, py, x1, y1, x2, y2) {
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const length = Math.sqrt(dx**2 + dy**2);
+            if (length === 0) return Math.sqrt((px - x1)**2 + (py - y1)**2);
+            const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / (length**2)));
+            const closestX = x1 + t * dx;
+            const closestY = y1 + t * dy;
+            return Math.sqrt((px - closestX)**2 + (py - closestY)**2);
+        }
+
+        // Function to check if a point is on the path
+        function isOnPath(x, y) {
+            for (let i = 0; i < path.length - 1; i++) {
+                const dist = distanceToSegment(x, y, path[i].x, path[i].y, path[i+1].x, path[i+1].y);
+                if (dist <= pathWidth / 2) return true;
+            }
+            return false;
+        }
+
+        // Function to check if a tower can be placed (not too close to other towers)
+        function canPlaceTower(x, y) {
+            for (let tower of towers) {
+                const dist = Math.sqrt((x - tower.x)**2 + (y - tower.y)**2);
+                if (dist < 40) { // Minimum distance between towers
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // Function to get enemy type based on wave
+        function getEnemyType(waveNum) {
+            if (waveNum === 4) return 'tough';
+            if (waveNum === 6) return 'fast';
+            if (waveNum === 10) return 'tank';
+            if (waveNum === 15) return 'boss';
+            if (waveNum === 20) return 'finalboss';
+            return 'basic';
+        }
+
+        // Function to start a wave
+        function startWave() {
+            gameRunning = true;
+            currentWave = wave;
+            wave++;
+            const enemyType = getEnemyType(currentWave);
+            for (let i = 0; i < currentWave * 5; i++) {
+                setTimeout(() => enemies.push(new Enemy(enemyType)), i * 1000);
+            }
+        }
+
+        // Game loop
+        function gameLoop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw path
+            ctx.strokeStyle = 'gray';
+            ctx.lineWidth = pathWidth;
+            ctx.beginPath();
+            ctx.moveTo(path[0].x, path[0].y);
+            for (let i = 1; i < path.length; i++) {
+                ctx.lineTo(path[i].x, path[i].y);
+            }
+            ctx.stroke();
+
+            // Update and draw enemies
+            enemies = enemies.filter(enemy => !enemy.update());
+            enemies.forEach(enemy => enemy.draw());
+
+            // Check if wave is cleared
+            if (enemies.length === 0 && gameRunning) {
+                gameRunning = false;
+                if (currentWave < maxWave) {
+                    // Start next wave automatically
+                    setTimeout(() => startWave(), 2000); // 2 second delay before next wave
+                } else {
+                    alert('You Win!');
+                    resetGame();
+                }
+            }
+
+            // Update and draw towers
+            towers.forEach(tower => {
+                tower.update();
+                tower.draw();
+            });
+
+            // Update and draw bullets
+            bullets = bullets.filter(bullet => !bullet.update());
+            bullets.forEach(bullet => bullet.draw());
+
+            // Update UI
+            healthEl.textContent = health;
+            moneyEl.textContent = money;
+            waveEl.textContent = currentWave + "/" + maxWave;
+            placeSniperTowerBtn.disabled = (currentWave < 3); // Enable sniper after wave 3
+            placeCannonTowerBtn.disabled = (currentWave < 5); // Enable cannon after wave 5
+
+            if (health <= 0) {
+                alert('Game Over!');
+                resetGame();
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Track mouse position
+        canvas.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            mouseX = e.clientX - rect.left;
+            mouseY = e.clientY - rect.top;
+        });
+
+        // Start game button
+        startGameBtn.addEventListener('click', () => {
+            document.getElementById('homeScreen').style.display = 'none';
+            document.getElementById('gameCanvas').style.display = 'block';
+            document.getElementById('ui').style.display = 'block';
+            gameLoop(); // Start the game loop
+        });
+
+        // Start wave button (manual start for wave 1)
+        startWaveBtn.addEventListener('click', () => {
+            if (!gameRunning && currentWave === 0) {
+                startWave();
+                startWaveBtn.disabled = true; // Disable after starting first wave
+            }
+        });
+
+        // Place basic tower
+        placeBasicTowerBtn.addEventListener('click', () => {
+            if (money >= 50 && basicTowerCount < basicTowerLimit) {
+                canvas.addEventListener('click', (e) => placeTowerHandler(e, 'basic', 50), { once: true });
+            } else if (basicTowerCount >= basicTowerLimit) {
+                alert('Maximum Basic Towers placed!');
+            }
+        });
+
+        // Place fast tower
+        placeFastTowerBtn.addEventListener('click', () => {
+            if (money >= 75 && fastTowerCount < fastTowerLimit) {
+                canvas.addEventListener('click', (e) => placeTowerHandler(e, 'fast', 75), { once: true });
+            } else if (fastTowerCount >= fastTowerLimit) {
+                alert('Maximum Fast Towers placed!');
+            }
+        });
+
+     // Place sniper tower
+        placeSniperTowerBtn.addEventListener('click', () => {
+            if (money >= 150 && !placeSniperTowerBtn.disabled && sniperTowerCount < sniperTowerLimit) {
+                canvas.addEventListener('click', (e) => placeTowerHandler(e, 'sniper', 150), { once: true });
+            } else if (sniperTowerCount >= sniperTowerLimit) {
+                alert('Maximum Sniper Towers placed!');
+            }
+        });
+
+        // Place cannon tower
+      placeCannonTowerBtn.addEventListener('click', () => {
+            if (money >= 250 && !placeCannonTowerBtn.disabled && cannonTowerCount < cannonTowerLimit) {
+                canvas.addEventListener('click', (e) => placeTowerHandler(e, 'cannon', 250), { once: true });
+            } else if (cannonTowerCount >= cannonTowerLimit) {
+                alert('Maximum Cannon Towers placed!');
+            }
+        });
+
+        function placeTowerHandler(e, type, cost) {
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            if (!isOnPath(x, y) && canPlaceTower(x, y)) {
+                towers.push(new Tower(x, y, type));
+                money -= cost;
+                // Increment count
+                if (type === 'basic') basicTowerCount++;
+                else if (type === 'fast') fastTowerCount++;
+                else if (type === 'sniper') sniperTowerCount++;
+                    else if (type === 'cannon') cannonTowerCount++;
+            } else if (isOnPath(x, y)) {
+                alert('Cannot place tower on the path!');
+            } else {
+                alert('Cannot place tower too close to another tower!');
+            }
+        }
+
+        function resetGame() {
+            health = 20;
+            money = 100;
+            wave = 1;
+            currentWave = 0;
+            enemies = [];
+            towers = [];
+            bullets = [];
+            gameRunning = false;
+            basicTower           
+             startWaveBtn.disabled = false;
+        }
+
+        gameLoop();
+    </script>
+</body>
+</html>
